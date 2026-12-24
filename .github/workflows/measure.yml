@@ -1,0 +1,96 @@
+name: Measure memory
+
+on:
+  push:
+    branches: [measure]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: measure
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    if: github.repository != 'TelegramMessenger/Loom'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install GPUI Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y heaptrack imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+      - name: Import Swift signing keys for Swiftly
+        shell: bash
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Build and package
+        shell: bash
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+          CARGO_PROFILE_RELEASE_STRIP: none
+        run: |
+          mkdir -p results
+          Devkit/desktop/package.sh > build.log 2>&1 || { tail -80 build.log | tee results/build.log; exit 1; }
+      - name: Measure every bench
+        shell: bash
+        run: |
+          names=$(python3 -c "import json; print(*json.load(open('tools/arena/benches.json'))['benches'])")
+          xvfb-run -a -s '-screen 0 1920x1440x24' python3 measure/linux.py "$PWD/Devkit/desktop/dist/LoomDesktop/LoomDesktop" "$PWD/results" 3 $names 2>&1 | tee results/linux.log
+      - name: Find what holds the memory at the peak
+        continue-on-error: true
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          mkdir -p heap
+          for name in chat-fling-live everything-window window-resize chat-history-prepend search-typing profile-parallax; do
+            xvfb-run -a -s '-screen 0 1920x1440x24' timeout 420 heaptrack -o "$PWD/heap/$name" Devkit/desktop/dist/LoomDesktop/LoomDesktop --bench "$name" --json "$PWD/heap/$name.json" > "results/$name.heaptrack.log" 2>&1 || true
+            file=$(ls heap/$name*.zst heap/$name*.gz 2>/dev/null | head -1)
+            timeout 400 heaptrack_print --print-peaks 1 --print-allocators 0 --print-temporary 0 --peak-limit 60 --sub-peak-limit 3 -f "$file" > "results/$name.heap.txt" 2>&1 || true
+          done
+      - name: Publish the numbers in this fork
+        if: always()
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: mkdir -p results && bash measure/publish.sh linux results
+
+  mac:
+    if: github.repository != 'TelegramMessenger/Loom'
+    runs-on: macos-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select Xcode 26.2 and install the Metal compiler
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.2.app
+          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+      - name: Build the GPUI bundle
+        shell: bash
+        run: |
+          mkdir -p results
+          bash Devkit/gpui/build.sh > bundle.log 2>&1 || { tail -80 bundle.log | tee results/bundle.log; exit 1; }
+      - name: Build the bench
+        shell: bash
+        run: |
+          LOOM_BENCH=1 swift build -c release --scratch-path .build/bench --product LoomLayoutBench > bench.log 2>&1 || { tail -80 bench.log | tee results/bench.log; exit 1; }
+      - name: Measure every bench
+        shell: bash
+        run: |
+          names=$(python3 -c "import json; print(*json.load(open('tools/arena/benches.json'))['benches'])")
+          folder=$(LOOM_BENCH=1 swift build -c release --scratch-path .build/bench --product LoomLayoutBench --show-bin-path | tail -1)
+          python3 measure/mac.py "$folder/LoomLayoutBench" "$PWD/Devkit/gpui/target/LoomGPUI.bundle" "$PWD/results" 2 $names 2>&1 | tee results/mac.log
+      - name: Publish the numbers in this fork
+        if: always()
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: mkdir -p results && bash measure/publish.sh mac results
