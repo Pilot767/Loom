@@ -7,7 +7,7 @@ final class ShaderLanguageTests: XCTestCase {
     static let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     static func builtInCorpus() throws -> [(name: String, source: String)] {
-        let text = try String(contentsOf: packageRoot.appendingPathComponent("Sources/LoomUI/Shaders/LoomShaders.metal"), encoding: .utf8)
+        let text = try String(contentsOf: packageRoot.appendingPathComponent("Sources/LoomUI/Shaders/LoomShaders.metal"), encoding: .utf8).replacingOccurrences(of: "\r\n", with: "\n")
         var chunks: [String] = []
         var current = ""
         var depth = 0
@@ -97,7 +97,7 @@ final class ShaderLanguageTests: XCTestCase {
             let file = dir.appendingPathComponent("\(name).wgsl")
             expected.insert(file.lastPathComponent)
             if update { try program.wgslSource().write(to: file, atomically: true, encoding: .utf8) }
-            XCTAssertEqual(try? String(contentsOf: file, encoding: .utf8), program.wgslSource(), "\(name): run with LOOM_UPDATE_SHADER_FIXTURES=1")
+            XCTAssertEqual(try? String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\r\n", with: "\n"), program.wgslSource(), "\(name): run with LOOM_UPDATE_SHADER_FIXTURES=1")
         }
         let present = Set(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".wgsl") })
         XCTAssertEqual(present, expected)
