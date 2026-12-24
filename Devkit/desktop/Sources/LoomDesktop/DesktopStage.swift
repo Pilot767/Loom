@@ -316,7 +316,7 @@ final class DesktopStage {
                 if view.picture != "" { Image(view.picture).tint(view.tint).frame(width: view.pictureWidth, height: view.pictureHeight).margin(leading: view.left + view.pictureX, top: view.top + view.pictureY).accessibility(role: "none") }
                 if view.text != "" { Text(view.text).fontSize(view.fontSize).underline().color(view.ink).lineLimit(1).frame(height: view.textHeight).background(view.paper).margin(leading: view.textX, top: view.textY) }
                 if view.hosts { Media(view.id).frame(width: view.width, height: view.height).margin(leading: view.left, top: view.top) }
-            }.frame(width: view.clipWidth, height: view.clipHeight).cornerRadius(view.radius).clip().rotation(view.turn).opacity(view.opacity).margin(leading: view.x, top: view.y)
+            }.frame(width: view.clipWidth, height: view.clipHeight).cornerRadius(view.radius).clip().scaleX(view.mirrorX).scaleY(view.mirrorY).rotation(view.turn).opacity(view.opacity).margin(leading: view.x, top: view.y)
         }
     }.fillWidth().fillHeight()
     """
@@ -359,11 +359,23 @@ final class DesktopStage {
         let document: LoomView?
         var picture: (image: LoomPixelImage, frame: CGRect, tint: LoomColor?)?
         var pane: PlacedPane?
-        let frame: CGRect
-        let clip: CGRect
-        let radius: CGFloat
+        var frame: CGRect
+        var clip: CGRect
+        var radius: CGFloat
         let opacity: Double
         var turn = 0.0
+        var mirror = CGPoint(x: 1, y: 1)
+
+        var inset: CGPoint {
+            CGPoint(x: mirror.x < 0 ? clip.maxX - frame.maxX : frame.minX - clip.minX, y: mirror.y < 0 ? clip.maxY - frame.maxY : frame.minY - clip.minY)
+        }
+
+        mutating func settle(in container: CGRect, mirror side: CGPoint, radius rounded: CGFloat) {
+            let gaps = [clip.minX - container.minX, clip.minY - container.minY, container.maxX - clip.maxX, container.maxY - clip.maxY]
+            if gaps.allSatisfy({ $0 < 0.01 }) { radius = max(radius, rounded) }
+            (frame, clip) = (DesktopStage.mirrored(frame, in: container, side), DesktopStage.mirrored(clip, in: container, side))
+            mirror = CGPoint(x: mirror.x * side.x, y: mirror.y * side.y)
+        }
     }
 
     let window: LoomViewWindow
@@ -495,7 +507,7 @@ final class DesktopStage {
                 "x": number(item.clip.minX), "y": number(item.clip.minY), "clipWidth": number(item.clip.width), "clipHeight": number(item.clip.height),
                 "picture": .string(drawn[id] == nil && painted[id] == nil ? "" : id), "tint": item.picture?.tint.flatMap(Ink.init).map { .string($0.text) } ?? .null,
                 "pictureX": number(pictureFrame.minX), "pictureY": number(pictureFrame.minY), "pictureWidth": number(pictureFrame.width), "pictureHeight": number(pictureFrame.height),
-                "left": number(item.frame.minX - item.clip.minX), "top": number(item.frame.minY - item.clip.minY), "width": number(item.frame.width), "height": number(item.frame.height),
+                "left": number(item.inset.x), "top": number(item.inset.y), "mirrorX": number(item.mirror.x), "mirrorY": number(item.mirror.y), "width": number(item.frame.width), "height": number(item.frame.height),
             ]
             return .record(fields.merging(writing(over: item)) { field, _ in field })
         }
@@ -552,9 +564,20 @@ final class DesktopStage {
         }
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }
+        if let container = view as? LoomNativeContainerView { return collect(contentOf: container, in: frame, clip: inner, radius: radius, opacity: opacity, into: &placed) }
         if let view = view as? LoomLayerView { collect(view.hosted, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
         for child in view.paintedSubviews { collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed) }
         for layer in view.paintedOverlays { collect(layer, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
+    }
+
+    private static func mirrored(_ rect: CGRect, in container: CGRect, _ side: CGPoint) -> CGRect {
+        CGRect(x: side.x < 0 ? container.minX + (container.maxX - rect.maxX) : rect.minX, y: side.y < 0 ? container.minY + (container.maxY - rect.maxY) : rect.minY, width: rect.width, height: rect.height)
+    }
+
+    private func collect(contentOf container: LoomNativeContainerView, in frame: CGRect, clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
+        let first = placed.count, side = container.mirror, clip = Self.mirrored(clip, in: frame, side)
+        for child in container.paintedSubviews { collect(child, at: frame.origin, clip: clip, radius: 0, opacity: opacity, into: &placed) }
+        for index in first ..< placed.count { placed[index].settle(in: frame, mirror: side, radius: radius) }
     }
 
     private static let keptTurns = 120
@@ -651,7 +674,7 @@ final class DesktopStage {
 
     private func writing(over item: Placed) -> [String: Value] {
         let typed = (item.pane as? PaintedPane).flatMap { $0 === window.focusTarget && $0.text?.isSecret == false ? $0.text : nil }
-        let caret = (typed?.caret ?? .zero).offsetBy(dx: item.frame.minX - item.clip.minX, dy: item.frame.minY - item.clip.minY)
+        let caret = (typed?.caret ?? .zero).offsetBy(dx: item.inset.x, dy: item.inset.y)
         return [
             "text": .string(typed?.composed ?? ""), "fontSize": .double(typed?.fontSize ?? 13), "ink": .string(typed?.ink.text ?? ""), "paper": .string(typed?.paper.text ?? ""),
             "textX": .double(Double(caret.minX)), "textY": .double(Double(caret.minY)), "textHeight": .double(Double(caret.height)),
