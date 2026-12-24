@@ -96,7 +96,7 @@ final class NativeContainerTests: XCTestCase {
     func testAMoveSlidesFromWhatIsShownAndStopsWithoutACurve() throws {
         let now = LoomHostMotion.now
         defer { LoomHostMotion.now = now }
-        var time = 500.0
+        var time = max(LoomHostClock.now, LoomHostMotion.latest)
         LoomHostMotion.now = { time }
         func pass(_ seconds: Double) {
             time += seconds
