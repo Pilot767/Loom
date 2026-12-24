@@ -298,6 +298,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public static var allowsPressScaling = true
     public var scrollElasticity = LoomScrollElasticity.automatic
     public var shouldScroll: ((LoomInputEvent) -> Bool)?
+    public var onUnconsumedScrollWheel: ((LoomInputEvent) -> Bool)?
     public var onScroll: ((Element) -> Void)? { didSet { followScroll() } }
     private var scrollFollower: Int?
     private var scrollInsets: (top: CGFloat, bottom: CGFloat)?
@@ -416,7 +417,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public override func scrollWheel(with event: LoomInputEvent) {
-        if !surface.scroll(event, at: convert(event.locationInWindow, from: nil)) { super.scrollWheel(with: event) }
+        if !surface.scroll(event, at: convert(event.locationInWindow, from: nil)), !takesUnconsumedWheel(event) { super.scrollWheel(with: event) }
     }
 
     public override func magnify(with event: LoomInputEvent) {

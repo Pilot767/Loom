@@ -201,7 +201,8 @@ extension Screen: LoomViewSurface {
     }
 
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
-        scroll(point, dx: Double(event.scrollingDeltaX), dy: Double(event.scrollingDeltaY), precise: event.hasPreciseScrollingDeltas)
+        let unit = event.hasPreciseScrollingDeltas ? 1 : Self.wheelLineHeight
+        return scroll(point, dx: Double(event.scrollingDeltaX) * unit, dy: Double(event.scrollingDeltaY) * unit, precise: event.hasPreciseScrollingDeltas)
     }
 
     func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
@@ -244,6 +245,10 @@ extension Screen: LoomViewSurface {
         type.hostedText = { [weak self] in self?.hostedText($0) }
         isHeldFromCapture = { [weak self] in self?.hostingView.map { view in sequence(first: view as LoomHostView) { $0.superview }.contains(where: \.preventsCapture) } == true }
         glideStarted = { [weak self] in self?.hostingView?.onGlidePath?($0) }
+        hostWheel = { [weak self] point, wheel in
+            guard let self, let view = self.hostingView, view.onUnconsumedScrollWheel != nil else { return false }
+            return DesktopStage.holding(view)?.offers(wheel, to: view, at: point, modifiers: self.scrollModifiers) == true
+        }
         images.host = { [weak self] name, size in self?.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, of: $0) } }
         emitted = { [weak self, weak view] name, arguments in
             guard let self, let view else { return false }
@@ -289,7 +294,8 @@ final class DesktopStage {
         let eventNumber = 0, clickCount = 0
         let deltaX: CGFloat = 0, deltaY: CGFloat = 0
         var scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0
-        let hasPreciseScrollingDeltas = true, isDirectionInvertedFromDevice = true
+        var hasPreciseScrollingDeltas = true
+        let isDirectionInvertedFromDevice = true
         var magnification: CGFloat = 0
         let rotation: Float = 0
         var keyCode: UInt16 = 0
@@ -390,6 +396,8 @@ final class DesktopStage {
     private var order: [LoomView] = []
     private var shown: Value?
     private var scrolling = false
+    private var gesture: LoomEventPhase = []
+    private weak var offered: LoomView?
     private var isActive = false
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
@@ -738,23 +746,34 @@ final class DesktopStage {
         scrolling = true
         cancelRest()
         if Screen.endsScrollAtRest { cancelRest = screen.clock.schedule(screen.scrollRouter.gestureTimeout) { [weak self] in _ = self?.endScroll(.ended) } }
-        return send(began ? .began : .changed, p, dx: dx, dy: dy)
+        gesture = began ? .began : .changed
+        if began { offered = nil }
+        return window.send(wheel(gesture, p, dx: dx, dy: dy))
+    }
+
+    fileprivate func offers(_ wheel: HostWheel, to view: LoomView, at p: CGPoint, modifiers: UInt32) -> Bool {
+        let unit = wheel.precise ? 1 : Screen.wheelLineHeight, touches = wheel.precise && wheel.momentum.isEmpty
+        let event = self.wheel(touches ? gesture : [], view.convert(p, to: nil), dx: wheel.dx / unit, dy: wheel.dy / unit)
+        (event.eventMomentum, event.eventModifiers, event.hasPreciseScrollingDeltas) = (wheel.momentum, Screen.flags(modifiers), wheel.precise)
+        if touches { offered = view }
+        return view.takesUnconsumedWheel(event)
     }
 
     func endScroll(_ phase: LoomEventPhase) -> Bool {
         guard scrolling else { return false }
-        scrolling = false
+        (scrolling, gesture) = (false, [])
         cancelRest()
-        let swiping = window.router.isSwiping
-        _ = send(phase, window.mouseLocationOutsideOfEventStream, dx: 0, dy: 0)
+        let swiping = window.router.isSwiping, event = wheel(phase, window.mouseLocationOutsideOfEventStream, dx: 0, dy: 0)
+        if !window.send(event) { _ = offered?.takesUnconsumedWheel(event) }
+        offered = nil
         return swiping
     }
 
-    private func send(_ phase: LoomEventPhase, _ p: CGPoint, dx: Double, dy: Double) -> Bool {
+    private func wheel(_ phase: LoomEventPhase, _ p: CGPoint, dx: Double, dy: Double) -> Input {
         let event = Input(.scroll, in: window, at: p)
         event.eventPhase = phase
         (event.scrollingDeltaX, event.scrollingDeltaY) = (CGFloat(dx), CGFloat(dy))
-        return window.send(event)
+        return event
     }
 
     fileprivate static func pinch(in window: LoomViewWindow?, at p: CGPoint, by magnification: Double, _ phase: Screen.Pinch, reached: @escaping (LoomHostView) -> Void) -> LoomInputEvent {
