@@ -103,7 +103,7 @@ extension Screen {
     }
 
     func passesToHost(_ p: CGPoint, _ wheel: HostWheel) -> Bool {
-        guard hostWheel?(p, wheel) == true else { return false }
+        guard pageSwipes.isEmpty, hostWheel?(p, wheel) == true else { return false }
         glideOwner = wheel.precise ? .host : nil
         return true
     }

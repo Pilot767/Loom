@@ -61,6 +61,11 @@ final class UnconsumedWheelStageTests: XCTestCase {
         }
     }
 
+    private func lift() {
+        guard stage.endScroll(.ended) != true, !Desktop.liftScroll() else { return }
+        _ = stage.screen.lift()
+    }
+
     private func wheel(_ dy: Float, precise: Bool) { scroll(100, 100, 0, dy, precise) }
     private func glide(_ dy: Double) -> Bool { stage.screen.glide(CGPoint(x: 100, y: 100), dx: 0, dy: dy) }
 
@@ -119,15 +124,64 @@ final class UnconsumedWheelStageTests: XCTestCase {
         XCTAssertEqual(heard.count, 2)
     }
 
-    func testAListKeepsItsWheelsEvenAtItsEnd() throws {
+    func testAListKeepsItsWheelsEvenAtBothEnds() throws {
         let view = try show(list), area = try XCTUnwrap(view.element(id: "list"))
         listen(view)
         wheel(40, precise: false)
         wheel(9, precise: true)
         XCTAssertLessThanOrEqual(area.scrollOffset.y, 0)
-        _ = stage.endScroll(.ended)
+        lift()
         wheel(-40, precise: false)
         XCTAssertEqual(area.scrollOffset.y, 40)
+        wheel(-10000, precise: false)
+        XCTAssertEqual(area.scrollOffset.y, 1300)
+        wheel(-40, precise: false)
+        wheel(-9, precise: true)
+        XCTAssertGreaterThanOrEqual(area.scrollOffset.y, 1300)
+        lift()
+        XCTAssertEqual(heard, [])
+    }
+
+    func testAListThatFitsPassesNotchesAndKeepsGesturesItWouldStretchFor() throws {
+        let short = "ScrollView { Rect().frame(height: 40) }.fillWidth().fillHeight()", view = try show(short)
+        listen(view)
+        wheel(-40, precise: false)
+        XCTAssertEqual(heard, [Heard(dy: -1, precise: false)])
+        wheel(-9, precise: true)
+        lift()
+        XCTAssertEqual(heard.count, 1)
+        view.removeFromSuperview()
+        let stiff = try show(short)
+        stiff.scrollElasticity = .none
+        listen(stiff)
+        wheel(-9, precise: true)
+        XCTAssertEqual(heard.last, Heard(dy: -9, phase: .began))
+        XCTAssertEqual(heard.count, 2)
+    }
+
+    func testAPageSwipeKeepsItsWholeGesture() throws {
+        let view = try show("state page = 0\nPager(selection: $page) { Rect(); Rect() }.fillWidth().fillHeight()")
+        listen(view)
+        scroll(100, 100, -30, 0, true)
+        scroll(100, 100, 0, -1, true)
+        scroll(100, 100, -500, 0, true)
+        scroll(100, 100, -5, 0, true)
+        lift()
+        XCTAssertEqual(heard, [])
+        wheel(-3, precise: true)
+        XCTAssertEqual(heard, [Heard(dy: -3, phase: .began)])
+    }
+
+    func testASliderAndAScrollHandlerKeepTheirWheels() throws {
+        for source in ["state v = 5\nSlider(value: $v, min: 0, max: 10, vertical: true).fillWidth().fillHeight()", "\(plain).onScroll { emit(\"wheel\", dy) }"] {
+            let view = try show(source)
+            listen(view)
+            wheel(-40, precise: false)
+            wheel(-3, precise: true)
+            wheel(-3, precise: true)
+            lift()
+            view.removeFromSuperview()
+        }
         XCTAssertEqual(heard, [])
     }
 
