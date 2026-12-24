@@ -1,0 +1,26 @@
+chat-emoji-wall: peak MB and ms per frame of each run [(162.6, 6.49), (164.5, 6.44), (164.5, 6.4)]; sampled peak 162.6 MB
+     63.5 MB  dirty     63.5  /tmp/loom-bench-AB12A94A-8F01-4BE7-A0DD-01B16493CDAB (deleted)
+     36.7 MB  dirty     36.7  [heap]
+     24.9 MB  dirty      1.6  /home/runner/work/Loom/Loom/Devkit/desktop/dist/LoomDesktop/LoomDesktop
+     22.9 MB  dirty      1.0  /home/runner/work/Loom/Loom/Devkit/desktop/dist/LoomDesktop/libloom_gpui.so
+      3.9 MB  dirty      3.9  /memfd:gpui-frame (deleted)
+      1.7 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libc.so.6
+      1.5 MB  dirty      0.1  /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33
+      0.9 MB  dirty      0.9  [anon large]
+      0.8 MB  dirty      0.8  [anon small]
+      0.7 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libfreetype.so.6.20.1
+      0.7 MB  dirty      0.0  /usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf
+      0.5 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libm.so.6
+      0.5 MB  dirty      0.0  /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf
+      0.4 MB  dirty      0.0  /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+      0.4 MB  dirty      0.0  /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+      0.3 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libfontconfig.so.1.12.1
+      0.3 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libasound.so.2.0.0
+      0.3 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libxkbcommon.so.0.0.0
+      0.2 MB  dirty      0.2  [stack]
+      0.2 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+      0.2 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libexpat.so.1.9.1
+      0.2 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libxcb.so.1.1.0
+      0.1 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libxcb-xkb.so.1.0.0
+      0.1 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libgcc_s.so.1
+      0.1 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libpng16.so.16.43.0

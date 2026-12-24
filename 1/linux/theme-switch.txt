@@ -1,0 +1,26 @@
+theme-switch: peak MB and ms per frame of each run [(99.9, 3.02), (97.7, 2.98), (99.5, 3.0)]; sampled peak 99.9 MB
+     27.0 MB  dirty      1.6  /home/runner/work/Loom/Loom/Devkit/desktop/dist/LoomDesktop/LoomDesktop
+     22.8 MB  dirty      1.0  /home/runner/work/Loom/Loom/Devkit/desktop/dist/LoomDesktop/libloom_gpui.so
+     13.1 MB  dirty     13.1  [heap]
+     10.0 MB  dirty     10.0  /tmp/loom-bench-C2CA18DB-5EC9-4C29-B812-6E0D33BFAEB2 (deleted)
+      7.8 MB  dirty      7.8  /memfd:gpui-frame (deleted)
+      5.4 MB  dirty      5.4  /tmp/loom-bench-0780A039-7876-4007-98BE-857CEBB69F03 (deleted)
+      3.4 MB  dirty      3.4  [anon large]
+      1.7 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libc.so.6
+      1.5 MB  dirty      0.1  /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33
+      0.9 MB  dirty      0.9  [anon small]
+      0.7 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libfreetype.so.6.20.1
+      0.7 MB  dirty      0.0  /usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf
+      0.6 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libm.so.6
+      0.5 MB  dirty      0.0  /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+      0.4 MB  dirty      0.0  /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf
+      0.4 MB  dirty      0.0  /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+      0.4 MB  dirty      0.4  [stack]
+      0.3 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libfontconfig.so.1.12.1
+      0.3 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libasound.so.2.0.0
+      0.3 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libxkbcommon.so.0.0.0
+      0.2 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+      0.2 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libexpat.so.1.9.1
+      0.2 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libxcb.so.1.1.0
+      0.1 MB  dirty      0.0  /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
+      0.1 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libxcb-xkb.so.1.0.0

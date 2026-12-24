@@ -1,0 +1,9 @@
+heaptrack output will be written to "/home/runner/work/Loom/Loom/heap/chat-fling-live.zst"
+starting application, this might take some time...
+heaptrack stats:
+	allocations:          	572925
+	leaked allocations:   	86294
+	temporary allocations:	104198
+Heaptrack finished! Now run the following to investigate the data:
+
+  heaptrack --analyze "/home/runner/work/Loom/Loom/heap/chat-fling-live.zst"

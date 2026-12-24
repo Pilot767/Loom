@@ -1,0 +1,26 @@
+media-grid-zoom: peak MB and ms per frame of each run [(195.2, 18.73), (195.2, 18.86), (194.9, 19.36)]; sampled peak 194.9 MB
+     75.3 MB  dirty     75.3  [heap]
+     48.0 MB  dirty     48.0  /tmp/loom-bench-D11903A4-572A-4AB5-92E5-83F70B89E56D (deleted)
+     26.9 MB  dirty      1.6  /home/runner/work/Loom/Loom/Devkit/desktop/dist/LoomDesktop/LoomDesktop
+     21.9 MB  dirty      0.9  /home/runner/work/Loom/Loom/Devkit/desktop/dist/LoomDesktop/libloom_gpui.so
+      9.3 MB  dirty      9.3  /memfd:gpui-frame (deleted)
+      5.2 MB  dirty      5.2  [anon large]
+      1.7 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libc.so.6
+      1.5 MB  dirty      0.1  /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33
+      0.8 MB  dirty      0.8  [anon small]
+      0.7 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libfreetype.so.6.20.1
+      0.5 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libm.so.6
+      0.3 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libfontconfig.so.1.12.1
+      0.3 MB  dirty      0.0  /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+      0.3 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libasound.so.2.0.0
+      0.3 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libxkbcommon.so.0.0.0
+      0.2 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+      0.2 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libexpat.so.1.9.1
+      0.2 MB  dirty      0.2  [stack]
+      0.2 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libxcb.so.1.1.0
+      0.1 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libxcb-xkb.so.1.0.0
+      0.1 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libgcc_s.so.1
+      0.1 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libpng16.so.16.43.0
+      0.1 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libz.so.1.3
+      0.1 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libbsd.so.0.12.1
+      0.1 MB  dirty      0.0  /usr/lib/x86_64-linux-gnu/libbz2.so.1.0.4
