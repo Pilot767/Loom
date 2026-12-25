@@ -116,6 +116,73 @@ final class TextFlowTests: XCTestCase {
         }
     }
 
+    func testAShortenedLineNamesTheWidthsThatKeepItsCut() {
+        struct Shown: Equatable {
+            var lines: [NSRange] = [], cut: Range<Int>?, size = CGSize.zero, truncated = false
+        }
+        func shown(_ breaker: LoomClusterBreaker, _ width: CGFloat, _ truncation: LoomTextTruncation, _ limit: Int) -> (Shown, LoomClusterBreaker.Measurer.Line?) {
+            let measurer = LoomClusterBreaker.Measurer(breaker)
+            var flow = LoomTextFlow<LoomClusterBreaker.Measurer.Line>(grid: LoomLineGrid(height: 15, spacing: 1), width: width)
+            flow.wrap(measurer, breakWidth: width, limit: limit) { start, count, room in
+                let last = measurer.lastLine(at: start, count: count, width: room, truncation: truncation) { self.breaker("…").rest(at: 0) }
+                return (last.line, last.source)
+            }
+            return (Shown(lines: flow.lines.map(\.characterRange), cut: flow.lines.last?.cut, size: flow.size, truncated: flow.truncated), flow.truncationSource)
+        }
+        func widths(_ text: String, _ width: CGFloat, _ truncation: LoomTextTruncation = .end, limit: Int = 1) -> Range<CGFloat>? {
+            let breaker = breaker(text), (made, rest) = shown(breaker, width, truncation, limit)
+            guard let rest, made.cut != nil else { return nil }
+            return breaker.widths(keeping: Array(made.lines.dropLast()), shortening: rest, truncation: truncation, mark: 10, at: width)
+        }
+        XCTAssertEqual(widths("abcdefgh", 45), 40..<50)
+        XCTAssertEqual(widths("abcdefgh", 40), 40..<50)
+        XCTAssertEqual(widths("abcdefgh", 75), 70..<80)
+        XCTAssertEqual(widths("abcdefgh", 45, .start), 40..<50)
+        XCTAssertEqual(widths("abcdefgh", 45, .middle), 30..<50)
+        XCTAssertEqual(widths("one two three four", 75, limit: 2), 70..<80)
+        XCTAssertEqual(widths("one two abcdefghijklmnop", 99, limit: 2), 90..<100)
+        XCTAssertEqual(widths("one  two", 48), 40..<70)
+        XCTAssertEqual(widths("one  two", 48, .start), 40..<70)
+        XCTAssertEqual(widths("one  two", 48, .middle), 30..<50)
+        XCTAssertNil(widths("abc\ndef", 25))
+        XCTAssertNil(widths("ab\tcdefgh", 45))
+        XCTAssertNil(widths("abcdefgh", 5))
+        var served = 0
+        for text in ["one two three four five six", "one  two   three - four-five", "日本語、テキスト one 日本", "שלום one two עולם", "abc שלום 12-34 עולם def", "a bc def ghij klmno pq r", "one two\nthree four"] {
+            for truncation in [LoomTextTruncation.end, .middle, .start] {
+                for limit in 1...3 {
+                    let breaker = breaker(text), all = (0...300).map { CGFloat($0) }.map { ($0, shown(breaker, $0, truncation, limit).0) }
+                    for (width, kept) in all where kept.cut != nil {
+                        guard let range = widths(text, width, truncation, limit: limit) else { continue }
+                        XCTAssertTrue(range.contains(width))
+                        for (other, made) in all where range.contains(other) && other >= kept.size.width {
+                            served += 1
+                            XCTAssertEqual(made, kept, "\(text) \(truncation) \(limit) \(width) \(other)")
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(served, 5000)
+    }
+
+    func testAPlaceInALineNamesTheWidthsThatEndThere() {
+        for text in ["one two three", "שלום one", "日本語 a"] {
+            let breaker = breaker(text)
+            for start in [0, 2] {
+                for halves in 0...320 {
+                    let width = CGFloat(halves) / 2, end = breaker.clusterEnd(at: start, width: width)
+                    guard let range = breaker.widths(keepingClusterEndAt: start, width: width) else { XCTFail(text); continue }
+                    XCTAssertEqual(range.contains(width), width > 0)
+                    for other in [range.lowerBound, range.upperBound.nextDown] { XCTAssertEqual(breaker.clusterEnd(at: start, width: other), end, "\(text) \(start) \(width) \(other)") }
+                }
+            }
+        }
+        XCTAssertNil(breaker("one\ttwo").widths(keepingClusterEndAt: 0, width: 200))
+        XCTAssertNil(breaker("one\ntwo").widths(keepingClusterEndAt: 0, width: 200))
+        XCTAssertNil(breaker("one").widths(keepingClusterEndAt: 3, width: 200))
+    }
+
     func testTheLastLineShortensLikeCoreText() {
         XCTAssertEqual(last("one two three", width: 55, .end).shown, "one…")
         XCTAssertEqual(last("one two three", width: 55, .end).cut, 3..<13)

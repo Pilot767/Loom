@@ -399,6 +399,48 @@ final class TypesetterTests: XCTestCase {
         XCTAssertTrue(block("WWWW" + ending, width: 900) === wide)
     }
 
+    func testRandomCutTextsServeOnlyWidthsWithTheSameCut() {
+        var random = SplitMix(state: 11)
+        let faces = [face, face, Face(family: Palette.system, size: 14, weight: 700), Face(family: Palette.system, size: 19, weight: 400)]
+        let words = ["the", "AVATAR", "office", "встреча", "مرحبا", "שלום", "(12:45)", "日本語", "👩‍👩‍👧", "e\u{301}te\u{301}", "well-known", "  ", "a", "x\ny", "\t"]
+        var served = 0
+        for index in 0..<400 {
+            let spans = (0..<Int.random(in: 1...3, using: &random)).map { _ in
+                var span = Span(text: (0..<Int.random(in: 1...6, using: &random)).map { _ in words[Int.random(in: 0..<(index % 4 == 0 ? words.count : words.count - 2), using: &random)] }.joined(separator: " "),
+                                face: faces.randomElement(using: &random)!)
+                if Int.random(in: 0..<8, using: &random) == 0 { span.kern = [0.3, -0.7].randomElement(using: &random)! }
+                return span
+            }
+            var key = Typesetter.Key(spans: spans, width: 0, limit: Int.random(in: 1...3, using: &random), truncation: [.end, .end, .middle, .start, .clip].randomElement(using: &random)!,
+                                     natural: Bool.random(using: &random))
+            for _ in 0..<6 {
+                key.width = Double.random(in: 12...240, using: &random)
+                let kept = TextLayout(key, type: type)
+                XCTAssertTrue(!kept.truncated || !kept.serves(-1))
+                for near in [0.01, 0.4, 3, 12, 40] {
+                    let other = key.width + Double.random(in: -near...near, using: &random)
+                    for (width, inks) in [(other, 2), (Double(kept.size.width), 2), (other, 1)] where kept.truncated && kept.serves(CGFloat(width), inks: inks) {
+                        var fresh = key
+                        fresh.width = width
+                        let made = TextLayout(fresh, type: type), at = "\(index) \(key.width) \(width)"
+                        served += 1
+                        XCTAssertEqual(made.size, kept.size, at)
+                        XCTAssertEqual(made.truncated, kept.truncated, at)
+                        XCTAssertEqual(made.bounds, kept.bounds, at)
+                        XCTAssertEqual(made.cuts, kept.cuts, at)
+                        XCTAssertEqual(made.insets, kept.insets, at)
+                        XCTAssertEqual(made.baselines, kept.baselines, at)
+                        XCTAssertEqual(made.lineMetrics, kept.lineMetrics, at)
+                        XCTAssertEqual(made.rightToLeft, kept.rightToLeft, at)
+                        XCTAssertEqual(made.runsRightToLeft, kept.runsRightToLeft, at)
+                        if inks > 1 { XCTAssertEqual(made.ellipsisAt, kept.ellipsisAt, at) }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(served, 3000)
+    }
+
     func testRandomTextsAreLaidOutAsWithoutTheirPaint() {
         var random = SplitMix(state: 7)
         let faces = [face, face, face, Face(family: Palette.system, size: 14, weight: 700), Face(family: Palette.system, size: 19, weight: 400)]

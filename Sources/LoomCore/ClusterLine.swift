@@ -342,7 +342,7 @@ public final class LoomClusterLine: LoomLineGeometry {
         clusters.first { $0.direction.isStrong }?.direction == .rightToLeft
     }
 
-    private static func count(_ clusters: [Cluster], fitting width: CGFloat) -> Int {
+    fileprivate static func count<Clusters: Collection>(_ clusters: Clusters, fitting width: CGFloat) -> Int where Clusters.Element == Cluster {
         var left = width
         return clusters.prefix { cluster in
             left -= cluster.advance
@@ -633,6 +633,46 @@ public struct LoomClusterBreaker {
             end = start
         }
         return narrowest <= width && width < next ? narrowest..<next : nil
+    }
+
+    public func widths(keeping lines: [NSRange], shortening rest: Measurer.Line, truncation: LoomTextTruncation, mark: CGFloat, at width: CGFloat) -> Range<CGFloat>? {
+        let first = index(at: rest.characterRange.location), shown = clusters[first...], sides: CGFloat = truncation == .middle ? 2 : 1
+        guard !containsTabs, !splitsRun(at: first), shown.count > 1, !isHardBreak[first...].contains(true), let kept = widths(keeping: lines, at: width) else { return nil }
+        func ends(_ width: CGFloat) -> (head: Int, tail: Int) {
+            let share = (width - mark) / sides
+            var head = first, tail = shown.endIndex
+            if truncation != .start { head += LoomClusterLine.count(shown, fitting: share) }
+            if truncation != .end { tail -= LoomClusterLine.count(shown.reversed(), fitting: share) }
+            while truncation == .end, head > first, shown[head - 1].isWhitespace { head -= 1 }
+            while truncation == .start, tail < shown.endIndex, shown[tail].isWhitespace { tail += 1 }
+            return (head, tail)
+        }
+        func room(_ clusters: ArraySlice<LoomClusterLine.Cluster>) -> CGFloat { clusters.reduce(0) { $0 + $1.advance } * sides + mark }
+        var x: CGFloat = 0, widest: CGFloat = 0
+        for cluster in shown {
+            x += cluster.advance
+            if !cluster.isWhitespace, x > widest { widest = x }
+        }
+        let made = ends(width)
+        var low = max(mark, room(shown[..<made.head]), room(shown[made.tail...])), high = min(widest, rest.metrics.inkWidth)
+        guard mark <= width, width < high else { return nil }
+        if truncation != .start, let next = shown[made.head...].firstIndex(where: { truncation == .middle || !$0.isWhitespace }) { high = min(high, room(shown[...next])) }
+        if truncation != .end, let next = shown[..<made.tail].lastIndex(where: { truncation == .middle || !$0.isWhitespace }) { high = min(high, room(shown[next...])) }
+        if low > width || ends(low) != made { low = width }
+        if high <= width || ends(high.nextDown) != made { high = width.nextUp }
+        return max(low, kept.lowerBound)..<min(high, kept.upperBound)
+    }
+
+    public func widths(keepingClusterEndAt start: Int, width: CGFloat) -> Range<CGFloat>? {
+        guard !containsTabs, start < length else { return nil }
+        var x: CGFloat = 0, widest = CGFloat.leastNonzeroMagnitude
+        for index in index(at: start)..<clusters.count {
+            guard !isHardBreak[index] else { return nil }
+            x += clusters[index].advance
+            if x > width { return widest..<x }
+            widest = max(widest, x)
+        }
+        return widest..<CGFloat.infinity
     }
 
     public func line(at start: Int, count: Int, offset: Double? = nil) -> LoomClusterLine {

@@ -194,7 +194,8 @@ final class ElementTextTests: XCTestCase {
 
     private func lines(_ e: Element, _ block: TextBlock, width: CGFloat) -> [[Double]] {
         let places = (0..<block.lines).map { [block.lead($0, width: Double(width), align: e.style.textAlign), Double(block.start($0)), Double(block.end($0)), block.baselines[$0], block.widths[$0]] }
-        return [[Double(block.size.width), Double(block.size.height), block.truncated ? 1 : 0]] + places
+        let cut = block.cut.map { cut in [cut.lowerBound, cut.upperBound].flatMap { [Double($0), block.x(block.lines - 1, $0)] } } ?? []
+        return [[Double(block.size.width), Double(block.size.height), block.truncated ? 1 : 0], cut] + places
     }
 
     private var uncut: Int { type.layouts.values.filter { !$0.truncated }.count }
@@ -218,7 +219,10 @@ final class ElementTextTests: XCTestCase {
     func testAKeptLayoutIsEqualToANewOneAtEveryWidth() throws {
         let fresh = try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
         for (words, look) in labels + [("one two three four five", ".lineLimit(1)"), ("one two three four five", ".firstLineIndent(20)"), ("one two three four five", ".truncation(.balance)"),
-                                       ("one\\ttwo three four", ""), ("extraordinarily long", ""), ("one two three four five", ".lineLimit(2).truncation(.clip)")] {
+                                       ("one\\ttwo three four", ""), ("extraordinarily long", ""),
+                                       ("one two three four five", ".lineLimit(1).truncation(.middle)"), ("one two three four five", ".lineLimit(2).truncation(.start)"),
+                                       ("one two\\nthree four five", ".lineLimit(1)"), ("one\\ttwo three four", ".lineLimit(1)"),
+                                       ("שלום one two עולם three", ".lineLimit(1)"), ("**one** two `three` four five", ".markdown().lineLimit(1)"), ("one two three four five", ".lineLimit(2).truncation(.clip)")] {
             let e = try open("VStack { Text(\"\(words)\")\(look) }")
             let whole = type.measureText(e, maxWidth: 1000).width, text = type.text(e)
             for step in 0...240 {
@@ -226,6 +230,74 @@ final class ElementTextTests: XCTestCase {
                 XCTAssertEqual(lines(e, type.block(e, text, width: width), width: width), lines(e, fresh.block(e, content: text.content, width: width), width: width), "\(words)\(look) \(width)")
             }
         }
+    }
+
+    func testACutTextIsLaidOutAgainOnlyWhenItsCutMoves() throws {
+        for (words, look, share) in [("one two three four five six seven", ".lineLimit(1)", 0.9), ("one two three four five six seven", ".lineLimit(1).truncation(.middle)", 0.9),
+                                     ("one two three four five six seven", ".lineLimit(1).truncation(.start)", 0.9), ("one two three four five six seven", ".lineLimit(2)", 0.42),
+                                     ("שלום one two עולם three four", ".lineLimit(1)", 0.9)] {
+            let e = try open("VStack { Text(\"\(words)\")\(look) }"), whole = type.measureText(e, maxWidth: 1000).width
+            var shown: [[[Int]]] = [], blocks: [TextBlock] = []
+            for step in 0...400 {
+                let block = type.block(e, width: whole * CGFloat(share) * (1 - CGFloat(step) / 1000))
+                XCTAssertTrue(block.truncated)
+                let cut = try XCTUnwrap(block.cut), ends = (0..<block.lines).map { [block.start($0), block.end($0)] } + [[cut.lowerBound, cut.upperBound]]
+                if ends != shown.last { shown.append(ends) }
+                if block !== blocks.last { blocks.append(block) }
+            }
+            XCTAssertEqual(blocks.count, shown.count, look)
+            XCTAssertLessThan(blocks.count, 40, look)
+        }
+    }
+
+    func testTheEllipsisOfACutTextKeepsTheInkOfItsPlace() throws {
+        let e = try open("""
+        VStack { Text(spans: [["text": "One two ", "color": "#ff0000"], ["text": "three four five", "color": "#0000ff"]]).lineLimit(1) }
+        """)
+        let fresh = try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
+        let whole = type.measureText(e, maxWidth: 1000).width, text = type.text(e)
+        XCTAssertEqual(text.content.spans.count, 2)
+        var blocks: [TextBlock] = []
+        for step in 0...400 {
+            let width = whole * (0.95 - CGFloat(step) / 600), block = type.block(e, text, width: width), made = fresh.block(e, content: text.content, width: width)
+            XCTAssertEqual(lines(e, block, width: width), lines(e, made, width: width), "\(width)")
+            XCTAssertEqual(block.layout.ellipsisAt, made.layout.ellipsisAt, "\(width)")
+            if block !== blocks.last { blocks.append(block) }
+        }
+        XCTAssertLessThan(blocks.count, 60)
+    }
+
+    func testATextIsPreparedAheadOnlyInItsFirstFrame() throws {
+        let e = try open("""
+        state red = false
+        VStack { Text("one two three four").foreground(red ? "#ff0000" : "#0000ff") }
+        """)
+        let whole = type.measureText(e, maxWidth: 1000).width, first = type.block(e, width: whole)
+        XCTAssertNotNil(first.made)
+        XCTAssertNotNil(type.block(e, width: whole * 0.9).made)
+        type.sweep()
+        XCTAssertTrue(type.block(e, width: whole) === first)
+        _ = type.measureText(e, maxWidth: whole * 0.4)
+        let next = type.block(e, width: whole * 0.4)
+        XCTAssertNotNil(type.firstBaseline(e))
+        XCTAssertEqual(type.textBrokeLines(e), true)
+        XCTAssertEqual(next.lead(0, width: 500, align: .start), 0)
+        XCTAssertNil(next.made)
+        XCTAssertNotEqual(next.id, 0)
+        XCTAssertEqual(next.id, next.id)
+        XCTAssertEqual(next.widths.count, next.lines)
+        XCTAssertNotNil(next.made)
+        set("red", .bool(true))
+        XCTAssertNil(type.block(e, width: whole * 0.6).made)
+    }
+
+    func testASecretTextIsPreparedAtOnce() throws {
+        var key = Typesetter.Key(spans: [Span(text: "one two", face: type.palette.face(FontSpec(size: 14)), ink: Ink(0, 0, 0))], width: .infinity)
+        key.secret = true
+        XCTAssertNotNil(type.block(key, prepared: false).made)
+        key.secret = false
+        XCTAssertNil(type.block(key, prepared: false).made)
+        XCTAssertNotNil(type.block(key).made)
     }
 
     func testARestyledTextKeepsItsLines() throws {

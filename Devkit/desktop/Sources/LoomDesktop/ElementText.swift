@@ -7,16 +7,20 @@ final class ElementText {
     private let generation: Int
     let content: Typesetter.Content
     private let key: Typesetter.Key
+    private(set) lazy var plain = key.unpainted
     private var blocks: [(width: CGFloat, block: TextBlock)] = []
+    let firstFrame: Int
     var measured: TextBlock?
 
-    init(_ e: Element, _ content: Typesetter.Content, generation: Int) {
+    init(_ e: Element, _ content: Typesetter.Content, generation: Int, frame: Int) {
         stamp = e.styleStamp
         self.generation = generation
         self.content = content
         key = Typesetter.Key(e.style, content)
         measured = Self.measured(e)
-        if let known = e.textLayout as? ElementText, known.key == key { blocks = known.blocks }
+        let known = e.textLayout as? ElementText
+        firstFrame = known?.firstFrame ?? frame
+        if let known, known.key == key { blocks = known.blocks }
     }
 
     static func measured(_ e: Element) -> TextBlock? { (e.textLayout as? ElementText)?.measured ?? e.textLayout as? TextBlock }
@@ -24,7 +28,7 @@ final class ElementText {
     func serves(_ e: Element, generation: Int) -> Bool { stamp == e.styleStamp && self.generation == generation }
 
     func block(width: CGFloat, make: () -> TextBlock) -> TextBlock {
-        if let known = blocks.first(where: { $0.width == width || $0.block.layout.serves(width) }) { return known.block }
+        if let known = blocks.first(where: { $0.width == width || $0.block.layout.serves(width, inks: content.spans.count) }) { return known.block }
         let made = make()
         if blocks.count == Self.widthsKept { blocks.removeFirst() }
         blocks.append((width, made))
