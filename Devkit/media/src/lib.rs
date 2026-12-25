@@ -3,7 +3,7 @@
 mod colors;
 mod frames;
 mod gif;
-mod large;
+mod jpeg;
 mod large_png;
 mod process;
 mod resample;
@@ -25,7 +25,7 @@ use colors::Colors;
 use flate2::read::GzDecoder;
 use frames::Frames;
 use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
-use large::LargePhoto;
+use jpeg::Jpeg;
 use safer_ffi::{prelude::*, slice};
 use std::{
     cell::RefCell,
@@ -176,7 +176,8 @@ impl Media {
                 decoder.set_limits(limits).ok()?;
                 Self::photo(decoder)
             }
-            ImageFormat::Png | ImageFormat::Jpeg => {
+            ImageFormat::Jpeg => Self::photo(Jpeg::new(data)?),
+            ImageFormat::Png => {
                 let mut reader = ImageReader::with_format(Cursor::new(data), format);
                 reader.limits(limits);
                 let decoder = reader.into_decoder().ok().filter(|decoder| {
@@ -185,9 +186,7 @@ impl Media {
                 });
                 match decoder {
                     Some(decoder) => Self::photo(decoder),
-                    None if format == ImageFormat::Jpeg => Self::photo(LargePhoto::new(data)?),
-                    None if format == ImageFormat::Png => large_png::decode(data),
-                    None => None,
+                    None => large_png::decode(data),
                 }
             }
             _ => None,
