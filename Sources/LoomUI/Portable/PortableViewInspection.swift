@@ -18,7 +18,11 @@ public final class LoomViewInput: LoomFocusObserver {
 
 extension LoomView: LoomFocusObserver {
     public func focusChanged(_ focused: Bool) {
-        if !focused { documentTextInput?.unmark() }
+        if !focused {
+            documentTextInput?.unmark()
+            hostedTextSelection?.clear()
+            clearTextSelection()
+        }
         onKeyboardFocus?(focused)
     }
 }
@@ -28,7 +32,8 @@ public extension LoomHostView {
         guard window != nil, !isHiddenOrHasHiddenAncestor else { return .zero }
         var rect = bounds, view = self
         while let parent = view.superview {
-            rect = rect.offsetBy(dx: view.frame.minX, dy: view.frame.minY)
+            rect = view.placed(rect)
+            if let viewport = view.viewport { rect = rect.intersection(viewport) }
             if parent.masksToBounds { rect = rect.intersection(parent.bounds) }
             guard !rect.isNull else { return .zero }
             view = parent
@@ -39,6 +44,18 @@ public extension LoomHostView {
     var backingScaleFactor: CGFloat { window?.backingScaleFactor ?? 1 }
     var isLiveResizing: Bool { window?.inLiveResize == true }
     var inLiveResize: Bool { isLiveResizing }
+}
+
+@_spi(LoomDesktop) extension LoomView {
+    public var accessibilityRow: Element? {
+        guard trust == .app, let policy = accessibilityRowProxyPolicy?(), policy.includes, policy.model != nil, !policy.id.isEmpty else { return nil }
+        return element(id: policy.id) ?? runtime.realizeRow(withId: policy.id)
+    }
+
+    public func leavesOutAccessibilityRow() -> (Element) -> Bool {
+        guard trust == .app, let policy = accessibilityRowProxyPolicy?(), !policy.includes || policy.model == nil else { return { _ in false } }
+        return { [weak self] in $0.style.id == policy.id && self?.wantsAccessibilityRowProxy($0) == true }
+    }
 }
 
 public extension LoomView {
@@ -67,6 +84,8 @@ public extension LoomView {
         RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, where: match)
     }
 
+    func elementActivated(_ element: Element) { activeElement = element }
+
     func fieldFocused(_ element: Element?) {
         guard let window else { return }
         if let element {
@@ -94,6 +113,8 @@ extension LoomView: LoomControlTimelineHost {
 
 public enum LoomShaders {
     public static var isAvailable: Bool { LoomView.makeSurface != nil }
+    public static func register(bundle: Bundle) {}
+    public static func compileError(_ document: Document) -> (message: String, line: Int, column: Int)? { nil }
 }
 
 private final class LoomViewFrames: LoomHostMotionPlayer {
@@ -130,7 +151,9 @@ public extension LoomView {
 
     func absoluteFrame(_ element: Element) -> CGRect { rect(of: element) }
 
-    func renderedFrame(_ element: Element) -> CGRect { RenderedInspection.frame(element) { _ in nil } }
+    func renderedFrame(_ element: Element) -> CGRect {
+        RenderedInspection.childBounds(element, frame: renderedFrame) ?? rect(of: element)
+    }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
         RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
@@ -143,7 +166,7 @@ public extension LoomView {
     func hasControl(at point: CGPoint) -> Bool {
         guard !isHidden, bounds.contains(point) else { return false }
         if interactiveElement(at: point) != nil { return true }
-        guard let hit = hitTest(CGPoint(x: point.x + frame.minX, y: point.y + frame.minY)) else { return false }
+        guard let hit = hitTest(placed(point)) else { return false }
         return hit !== self
     }
 
@@ -157,15 +180,22 @@ public extension LoomView {
     var hidesElementsFromAccessibility: Bool { isAccessibilityHidden || usesAppKitAccessibility }
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
-        updateIfPending()
-        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale) else { return nil }
-        return surface.snapshot(scale: pixels.scale)
+        snapshot(scale: scale, region: nil)
     }
 
     func snapshotPicture(in region: CGRect) -> LoomPixelImage? {
-        let scale = window?.backingScaleFactor ?? SimpleLayer.screenScale
-        guard let whole = snapshotImage(scale: scale) else { return nil }
-        guard region != bounds else { return whole }
+        snapshot(scale: window?.backingScaleFactor ?? SimpleLayer.screenScale, region: region)
+    }
+
+    private func snapshot(scale requested: CGFloat, region: CGRect?) -> LoomPixelImage? {
+        updateIfPending()
+        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: requested),
+              let document = surface.snapshot(scale: pixels.scale) else { return nil }
+        let painted = contextPaintLayers(visible: bounds).map { (layer: $0, frame: CGRect.zero, opacity: Float(1)) }
+        let base = painted.isEmpty ? document : LoomLayerRaster.composed(painted, over: document, scale: pixels.scale) ?? document
+        let whole = drawingHostedLayers(over: base, scale: pixels.scale)
+        guard let region, region != bounds else { return whole }
+        let scale = pixels.scale
         return whole.cropping(to: CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral)
     }
 
@@ -197,14 +227,14 @@ public extension LoomView {
         return surface.tokenRect(e, token: id)?.offsetBy(dx: origin.x, dy: origin.y)
     }
 
-    func interactionView(id: String, capturesSnapshot: Bool) -> LoomHostView? { interactionView(id: id) }
+    func interactionView(id: String) -> LoomHostView? { interactionView(id: id, capturesSnapshot: true) }
 
-    func interactionView(id: String) -> LoomHostView? {
+    func interactionView(id: String, capturesSnapshot: Bool) -> LoomHostView? {
         updateIfPending()
         interactionViews = interactionViews.filter { $0.value.superview === self }
         guard let element = element(id: id) else { return nil }
-        let view = interactionViews[id] ?? LoomHostView(frame: .zero)
-        view.isEventLess = true
+        let view = (interactionViews[id] as? LoomInteractionView) ?? LoomInteractionView(host: self, elementId: id)
+        view.capturesSnapshot = capturesSnapshot
         view.frame = renderedFrame(element)
         if view.superview == nil { addSubview(view) }
         interactionViews[id] = view
@@ -213,7 +243,6 @@ public extension LoomView {
 
     internal func takesPointer(_ event: LoomInputEvent) -> Bool {
         let point = convert(event.locationInWindow, from: nil)
-        if event.eventKind == .primaryDown || event.eventKind == .secondaryDown { noteActivation(event) }
         switch event.eventKind {
         case .primaryDown, .primaryDragged, .primaryUp: return pluginTakes(event, at: point) || onHostPrimaryPointer?(event, point) == true
         case .secondaryDown, .secondaryUp: return onHostSecondaryPointer?(event, point) == true

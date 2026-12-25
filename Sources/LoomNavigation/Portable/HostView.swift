@@ -56,6 +56,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public private(set) weak var window: LoomViewWindow?
     public static let frameDidChangeNotification = Notification.Name("LoomHostViewFrameDidChange")
     public static let didMoveToWindowNotification = Notification.Name("LoomHostViewDidMoveToWindow")
+    public static let boundsDidChangeNotification = Notification.Name("NSViewBoundsDidChangeNotification")
     public var isEventLess = false
     public var hostIdentifier: String?
     public var autoresizesSubviews = false
@@ -63,6 +64,8 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public var userInteractionEnabled = true
     public var masksToBounds = true { didSet { LoomHostMotion.requestFrame() } }
     public var cornerRadius: CGFloat = 0 { didSet { LoomHostMotion.requestFrame() } }
+    public var viewport: CGRect? { didSet { if viewport != oldValue { LoomHostMotion.requestFrame() } } }
+    public var maskedCorners = CACornerMask.all { didSet { LoomHostMotion.requestFrame() } }
     open var backgroundColor: LoomColor = .clear { didSet { LoomHostMotion.requestFrame() } }
     private let motion = LoomHostMotion.timeline.makeLayer()
     private var slide = 0
@@ -88,9 +91,18 @@ open class LoomHostView: NSObject, LoomFocusHost {
             if fitted != frame { frame = fitted }
             guard frame != oldValue else { return }
             LoomHostMotion.requestFrame()
-            if frame.size != oldValue.size { return frameSizeDidChange(from: oldValue.size) }
-            NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self)
+            guard frame.size != oldValue.size else { return NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self) }
+            frameSizeDidChange(from: oldValue.size)
+            if !isSettingSize { announceSize() }
         }
+    }
+
+    private var isSettingSize = false
+
+    private func announceSize() {
+        isSettingSize = true
+        setFrameSize(frame.size)
+        isSettingSize = false
     }
 
     public var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
@@ -120,6 +132,15 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     public var preventsCapture = false { didSet { if preventsCapture != oldValue { LoomHostMotion.requestFrame() } } }
     open var shownColor: LoomColor { backgroundColor }
+    open var mouseDownCanMoveWindow: Bool { false }
+    public var frameCenterRotation: CGFloat = 0 {
+        didSet {
+            guard frameCenterRotation != oldValue else { return }
+            LoomHostMotion.requestFrame()
+            NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self)
+        }
+    }
+    public var centerTurn: LoomViewTurn? { frameCenterRotation == 0 ? nil : LoomViewTurn(frameCenterRotation) }
     public var childHosts: [LoomHost] { subviews }
     public var frameWindow: LoomHostWindow? { window }
     public weak var chosenResponder: LoomHostView?
@@ -172,6 +193,8 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     open func layout() {}
     open func scrollWheel(with event: LoomInputEvent) { superview?.scrollWheel(with: event) }
+    open func mouseDragged(with event: LoomInputEvent) { nextResponder?.mouseDragged(with: event) }
+    open func mouseUp(with event: LoomInputEvent) { nextResponder?.mouseUp(with: event) }
     open func magnify(with event: LoomInputEvent) {
         guard let next = nextResponder else { return }
         (event as? LoomTrackedEvent)?.reached(next)
@@ -204,6 +227,15 @@ open class LoomHostView: NSObject, LoomFocusHost {
         LoomHostMotion.requestFrame()
     }
 
+    private var role: LoomAccessibilityRole?
+    open func accessibilityRole() -> LoomAccessibilityRole? { role }
+
+    open func setAccessibilityRole(_ role: LoomAccessibilityRole?) {
+        guard self.role != role else { return }
+        self.role = role
+        LoomHostMotion.requestFrame()
+    }
+
     public var isInSecureTextField: Bool { sequence(first: self, next: \.superview).contains { $0.accessibilitySubrole() == .secureTextField } }
 
     open func deliver(_ event: LoomInputEvent) {
@@ -217,24 +249,49 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     open var isFlipped: Bool { true }
     public func setFrameOrigin(_ origin: CGPoint) { frame.origin = origin }
-    public func setFrameSize(_ size: CGSize) { frame.size = size }
+    open func setFrameSize(_ size: CGSize) {
+        let outer = isSettingSize
+        isSettingSize = true
+        frame.size = size
+        isSettingSize = outer
+    }
     open func viewWillMove(toWindow window: LoomViewWindow?) {}
     open func viewDidMoveToWindow() {}
     open func liveResizeChanged(_ resizing: Bool) { for view in subviews { view.liveResizeChanged(resizing) } }
+    open func viewDidChangeBackingProperties() {}
+
+    func backingChanged() {
+        viewDidChangeBackingProperties()
+        for view in subviews { view.backingChanged() }
+    }
 
     open func hitTest(_ point: CGPoint) -> LoomHostView? {
         hitTest(point, accepting: { _, _ in true })
     }
 
     package final func hitTest(_ point: CGPoint, accepting: (LoomHostView, LoomHostView) -> Bool) -> LoomHostView? {
-        guard !isHidden, alphaValue > 0, userInteractionEnabled else { return nil }
-        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        guard !isHidden, alphaValue > 0, userInteractionEnabled, viewport?.contains(point) != false else { return nil }
+        let local = straightened(point)
         let inside = bounds.contains(local)
         guard inside || !masksToBounds else { return nil }
         for view in subviews.reversed() {
             if let hit = view.hitTest(local), accepting(view, hit) { return hit }
         }
         return inside && !isEventLess ? self : nil
+    }
+
+    open func accessibilityParent() -> Any? { superview }
+
+    #if os(macOS)
+    open override func accessibilityHitTest(_ point: CGPoint) -> Any? { accessibilityHit(point) }
+    #else
+    open func accessibilityHitTest(_ point: CGPoint) -> Any? { accessibilityHit(point) }
+    #endif
+
+    private func accessibilityHit(_ point: CGPoint) -> Any? {
+        guard let window else { return self }
+        let local = convert(window.convertPoint(fromScreen: point), from: nil)
+        return subviews.reversed().lazy.filter { !$0.isHidden && !$0.isEventLess && $0.bounds.contains($0.straightened(local)) }.compactMap { $0.accessibilityHitTest(point) }.first ?? self
     }
 
     public func addSubview(_ view: LoomHostView) { addSubview(view, positioned: .above, relativeTo: nil) }
@@ -261,6 +318,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
         let appears = !isHidden && superview.isHiddenOrHasHiddenAncestor
         superview.subviews.removeAll { $0 === self }
         self.superview = nil
+        viewport = nil
         move(to: nil)
         if appears { report(false) }
         stopSliding()
@@ -269,20 +327,45 @@ open class LoomHostView: NSObject, LoomFocusHost {
     }
 
     public func convert(_ point: CGPoint, from view: LoomHostView?) -> CGPoint {
-        let origin = windowOrigin, other = view?.windowOrigin ?? .zero
-        return CGPoint(x: point.x + other.x - origin.x, y: point.y + other.y - origin.y)
+        let own = windowPlace, other = view?.windowPlace ?? (.zero, false)
+        guard !own.isTurned, !other.isTurned else { return fromWindow(view?.toWindow(point) ?? point) }
+        return CGPoint(x: point.x + other.origin.x - own.origin.x, y: point.y + other.origin.y - own.origin.y)
     }
 
     public func convert(_ point: CGPoint, to view: LoomHostView?) -> CGPoint {
-        let origin = windowOrigin, other = view?.windowOrigin ?? .zero
-        return CGPoint(x: point.x + origin.x - other.x, y: point.y + origin.y - other.y)
+        let own = windowPlace, other = view?.windowPlace ?? (.zero, false)
+        guard !own.isTurned, !other.isTurned else { return view?.fromWindow(toWindow(point)) ?? toWindow(point) }
+        return CGPoint(x: point.x + own.origin.x - other.origin.x, y: point.y + own.origin.y - other.origin.y)
     }
 
-    public func convert(_ rect: CGRect, from view: LoomHostView?) -> CGRect { CGRect(origin: convert(rect.origin, from: view), size: rect.size) }
-    public func convert(_ rect: CGRect, to view: LoomHostView?) -> CGRect { CGRect(origin: convert(rect.origin, to: view), size: rect.size) }
+    public func convert(_ rect: CGRect, from view: LoomHostView?) -> CGRect {
+        guard !windowPlace.isTurned, view?.windowPlace.isTurned != true else { return rect.box { convert($0, from: view) } }
+        return CGRect(origin: convert(rect.origin, from: view), size: rect.size)
+    }
 
-    private var windowOrigin: CGPoint {
-        sequence(first: self) { $0.superview }.reduce(.zero) { CGPoint(x: $0.x + $1.frame.minX, y: $0.y + $1.frame.minY) }
+    public func convert(_ rect: CGRect, to view: LoomHostView?) -> CGRect {
+        guard !windowPlace.isTurned, view?.windowPlace.isTurned != true else { return rect.box { convert($0, to: view) } }
+        return CGRect(origin: convert(rect.origin, to: view), size: rect.size)
+    }
+
+    private var windowPlace: (origin: CGPoint, isTurned: Bool) {
+        sequence(first: self) { $0.superview }.reduce((.zero, false)) { (CGPoint(x: $0.origin.x + $1.frame.minX, y: $0.origin.y + $1.frame.minY), $0.isTurned || $1.frameCenterRotation != 0) }
+    }
+
+    private func toWindow(_ point: CGPoint) -> CGPoint { sequence(first: self) { $0.superview }.reduce(point) { $1.placed($0) } }
+
+    private func fromWindow(_ point: CGPoint) -> CGPoint { sequence(first: self) { $0.superview }.reversed().reduce(point) { $1.straightened($0) } }
+
+    package func placed(_ point: CGPoint) -> CGPoint {
+        let straight = CGPoint(x: point.x + frame.minX, y: point.y + frame.minY)
+        return centerTurn?.apply(straight, around: CGPoint(x: frame.midX, y: frame.midY)) ?? straight
+    }
+
+    package func placed(_ rect: CGRect) -> CGRect { centerTurn == nil ? rect.offsetBy(dx: frame.minX, dy: frame.minY) : rect.box(placed) }
+
+    package func straightened(_ point: CGPoint) -> CGPoint {
+        let straight = centerTurn?.undo(point, around: CGPoint(x: frame.midX, y: frame.midY)) ?? point
+        return CGPoint(x: straight.x - frame.minX, y: straight.y - frame.minY)
     }
 
     func move(to next: LoomViewWindow?) {
@@ -291,6 +374,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
         if next == nil { window?.forget(self) }
         window = next
         viewDidMoveToWindow()
+        if next != nil { viewDidChangeBackingProperties() }
         windowChanged?()
         NotificationCenter.default.post(name: Self.didMoveToWindowNotification, object: self)
         for view in subviews { view.move(to: next) }
@@ -388,9 +472,10 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public var contentView: LoomHostView? { root }
     public var firstResponder: LoomFocusTarget? { focusTarget }
     public var mouseLocationOutsideOfEventStream = CGPoint(x: -1, y: -1)
+    package weak var dragTarget: LoomHostView?
     public let windowNumber: Int
     public var origin = CGPoint.zero
-    public var backingScaleFactor: CGFloat = 1
+    public var backingScaleFactor: CGFloat = 1 { didSet { if backingScaleFactor != oldValue { root.backingChanged() } } }
     public var isVisible = true
     public var inLiveResize = false { didSet { if inLiveResize != oldValue { root.liveResizeChanged(inLiveResize) } } }
     public private(set) var focusTarget: LoomFocusTarget?
@@ -428,7 +513,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     open var canBecomeKey: Bool { true }
     public var isOccluded: Bool? { isVisible ? system?.isOccluded(self) : true }
     open var isFullScreen: Bool? { system?.isFullScreen(self) }
-    public var visibleScreenFrame: CGRect? { system?.visibleScreenFrame(of: self) }
+    open var visibleScreenFrame: CGRect? { system?.visibleScreenFrame(of: self) }
 
     @discardableResult
     public func setCaptureExclusion(_ rect: CGRect?) -> Bool { system?.setCaptureExclusion(rect, of: self) ?? (rect == nil) }

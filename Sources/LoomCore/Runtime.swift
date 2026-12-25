@@ -1588,12 +1588,12 @@ public final class LoomRuntime {
             guard let query = LoomStandardLibrary.environmentQueries[name] else { continue }
             bindings.pure[index] = { [weak self] args in query(args, self?.environment) }
         }
-        if let spanTextLayout {
-            for (index, name) in document.functions.enumerated() where name == "text.measure" || name == "text.size" || name == "text.drawingSize" {
-                guard let fallback = bindings.pure[index] else { continue }
-                bindings.pure[index] = { args in
-                    LoomTextMeasure.hostMeasurement(name, args, layout: spanTextLayout) ?? fallback(args)
-                }
+        for (index, name) in document.functions.enumerated() where name == "text.measure" || name == "text.size" || name == "text.drawingSize" {
+            let asksEnvironment = LoomStandardLibrary.environmentQueries[name] == nil
+            guard let fallback = bindings.pure[index], spanTextLayout != nil || asksEnvironment else { continue }
+            bindings.pure[index] = { [weak self, given = spanTextLayout] args in
+                let layout = given ?? (asksEnvironment ? self?.environment as? LoomSpanTextLayout : nil)
+                return layout.flatMap { LoomTextMeasure.hostMeasurement(name, args, layout: $0) } ?? fallback(args)
             }
         }
         #if DEBUG || LOOM_DIAGNOSTICS
@@ -5536,12 +5536,12 @@ public final class LoomRuntime {
         itemsInDisplayOrder(e, rawItems(e, node: node))
     }
 
-    public func holdDisplayOrder(of e: Element) {
-        let node = nodes[Int(e.node)]
-        heldOrder = HeldOrder(loop: e, keys: rowKeys(e, node: node, items: rawItems(e, node: node)))
+    func holdDisplayOrder(for drag: RowDrag) {
+        let e = drag.loop, node = nodes[Int(e.node)]
+        heldOrder = HeldOrder(drag: drag, keys: rowKeys(e, node: node, items: rawItems(e, node: node)))
     }
 
-    public func releaseDisplayOrder() { heldOrder = nil }
+    func releaseDisplayOrder() { heldOrder = nil }
 
     private func rowKeys(_ e: Element, node: Node, items: [Value]) -> [Value] {
         items.enumerated().map { index, item in rowKey(node, locals: rowLocals(e, node: node, item: item, index: index), item: item) }
@@ -5549,7 +5549,7 @@ public final class LoomRuntime {
 
     private func resetDisplayOrder(_ e: Element, node: Node, items: [Value]? = nil) {
         guard e.displayOrder != nil else { return }
-        if let heldOrder, heldOrder.loop === e, rowKeys(e, node: node, items: items ?? rawItems(e, node: node)) == heldOrder.keys { return }
+        if let heldOrder, heldOrder.drag?.loop === e, rowKeys(e, node: node, items: items ?? rawItems(e, node: node)) == heldOrder.keys { return }
         e.displayOrder = nil
     }
 
@@ -5690,7 +5690,7 @@ public final class LoomRuntime {
     }
 
     private struct HeldOrder {
-        weak var loop: Element?
+        weak var drag: RowDrag?
         let keys: [Value]
     }
 

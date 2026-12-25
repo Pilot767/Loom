@@ -65,6 +65,9 @@ struct Options {
                        [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds] [--glass gpui|flat]
                        [--mouse-down x,y] [--mouse-drag x,y] [--mouse-up x,y]
                        [--bench scenario --json out.json] [--frames 240]
+
+           LoomDesktop screen.loom --check [--data mock,none,one,many] [--steps open,scroll,resize,close] [--find rows-jump] [--pictures new-directory] [--json report.json]
+               (close has no frames of its own yet: the screen is released at the end of every run)
     """ + testUsage + spellUsage
 
     let screen: URL?
@@ -74,6 +77,11 @@ struct Options {
     var question: String?
     var query: String?
     var validate = false
+    var check = false
+    var checkData: [String]?
+    var checkSteps: [String]?
+    var checkKinds: [String]?
+    var checkPictures: URL?
     var journal: URL?
     var profile = false
     var top: Int?
@@ -186,6 +194,11 @@ struct Options {
                 isFixture = true
                 continue
             }
+            if argument == "--check" {
+                seenOptions.append(argument)
+                check = true
+                continue
+            }
             if argument == "--watch" {
                 #if os(Linux) || os(Windows)
                 seenOptions.append(argument)
@@ -280,6 +293,10 @@ struct Options {
                 guard let count = Int(value), count > 0 else { throw Failure("--tokens needs a positive integer") }
                 tokens = count
             #endif
+            case "--pictures": checkPictures = URL(fileURLWithPath: value, isDirectory: true)
+            case "--data": checkData = value.split(separator: ",").map(String.init)
+            case "--steps": checkSteps = value.split(separator: ",").map(String.init)
+            case "--find": checkKinds = value.split(separator: ",").map(String.init)
             case "--mock": mock = URL(fileURLWithPath: value)
             case "--prelude": prelude = URL(fileURLWithPath: value)
             case "--scenario": scenario = value
@@ -399,7 +416,28 @@ struct Options {
         guard contracts == nil else { throw Failure("--contracts requires --previews") }
         guard out == nil || previews != nil else { throw Failure("--out requires --previews") }
         let toolMode = inspect || query != nil || validate || journal != nil || profile || budget || record || previews != nil
-        if inspect {
+        if check {
+            let allowed = ["--check", "--data", "--steps", "--find", "--pictures", "--json", "--prelude", "--scenario", "--mock", "--size", "--scale", "--theme", "--strings", "--media", "--icons"]
+            if let otherOption = seenOptions.first(where: { !allowed.contains($0) }) { throw Failure("--check cannot be combined with \(otherOption)") }
+            guard screen != nil else { throw Failure("--check requires a screen") }
+            if checkPictures != nil, explicitThemeName != nil { throw Failure("--pictures needs both Day and Night; pass a theme file without a name") }
+            if let directory = checkPictures, let report {
+                let parent = report.standardizedFileURL.deletingLastPathComponent()
+                var isFolder: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: parent.path, isDirectory: &isFolder), isFolder.boolValue else {
+                    throw Failure("--json needs an existing parent directory")
+                }
+                func canonical(_ url: URL) -> String {
+                    let file = url.standardizedFileURL
+                    return file.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(file.lastPathComponent).path.lowercased()
+                }
+                let folder = canonical(directory), path = canonical(report)
+                guard path != folder, !path.hasPrefix(folder + "/") else { throw Failure("--json must be outside the new picture directory") }
+                guard !FileManager.default.fileExists(atPath: report.path) else { throw Failure("--pictures requires a new --json file") }
+            }
+        } else if checkData != nil || checkSteps != nil || checkKinds != nil || checkPictures != nil {
+            throw Failure("--data, --steps, --find and --pictures require --check")
+        } else if inspect {
             if let otherOption = seenOptions.first(where: { !["--inspect", "--element", "--question", "--prelude", "--scenario", "--width", "--tokens"].contains($0) }) {
                 throw Failure("--inspect cannot be combined with \(otherOption)")
             }

@@ -57,12 +57,24 @@ A host that ships compiled documents separately from its app, such as a screen-u
 | `LoomCommandLine`, `loomc` | The command line ([tools/cli.md](tools/cli.md)). |
 | `Loom2D`, `LoomDeformables` | 2D rigid bodies and deformable bodies for `Physics { }` ([physics.md](physics.md), [loom2d.md](loom2d.md)). |
 | `Loom3D`, `Loom3DPhysics`, `LoomGLTF`, `LoomModelPayload` | Metal 3D scenes, 3D rigid bodies, glTF import and the model payload ([loom3d.md](loom3d.md), [loom3d-physics.md](loom3d-physics.md), [3d-models.md](3d-models.md)). |
-| `LoomSpelling` | Checks words and suggests corrections with Hunspell dictionaries; no dependencies |
+| `LoomSpelling` | Checks words and suggests corrections with Hunspell dictionaries or through a `LoomSpellingService`, such as the spell checker of Windows in LoomDesktop; no dependencies |
 | `LoomGame` | Fixed-step clock, game camera and the other game primitives ([game-core.md](game-core.md)). |
 | `LoomAudio`, `LoomAudioPayload` | Sound effects, music, positional sound and the audio payload ([audio.md](audio.md)). On Linux and Windows `LoomAudio` is `Sources/LoomAudio/Portable` with its own mixer; the host supplies the output device. |
 | `LoomAssetCore`, `LoomAssetServer`, `LoomCMSVerifierServer`, `LoomServiceSandbox`, `LoomAssetClient`, `LoomAssetWire` | Parsing of plugin archives, metadata, stored values and signatures in a sandboxed helper process, the app-side client and the wire formats between them ([security.md](security.md)). |
 
 Nothing in `LoomCore` or `LoomUI` depends on the physics, 3D or audio modules (`LoomCore` uses only the game data types of `LoomGame`, such as pixel art and tilemaps); they register themselves with the runtime when a host installs them (for example `Loom2D.install()`).
+
+## One implementation, thin shells
+
+| You are adding | Put it in |
+|---|---|
+| A rule or state without a view: text editing, gesture phases, layout, timing | `LoomCore` |
+| Windows, modals, navigation, menus of the host | `LoomUI` |
+| How a control, text or glass is drawn | the renderer: `LoomUI` on the Mac, `Screen` and `Painter` of LoomDesktop on Linux and Windows, with as few rules of its own as possible |
+| A window, clipboard, input method, notification, file dialog, display | the platform package behind `PlatformServices` |
+| Start options, live reload, `--check`, `--shot`, document tests | `LoomDesktop` |
+
+Before you write something for one platform, look for it in LoomUI and in the Mac's code. If it exists there, make it portable and split off only the step that differs. The renderer in LoomDesktop will move to LoomUI ([#3425](https://github.com/TelegramMessenger/Loom/issues/3425)).
 
 ## Host profile
 
@@ -133,7 +145,7 @@ Cmd+C and the text menu's Copy pass the selection to `LoomUIContext.copyAttribut
 ## Images
 
 - **Image sources.** A `LoomImageSource` (`LoomView(..., images:)`) serves images that load asynchronously. `Image(name)` asks the source first; the source claims the names it owns (`handles`, for example `avatar:<id>`), other names go to the theme registry. `loadImage` may deliver at once from a cache (the image is in the first frame) and again later (a photo after a placeholder; `animated` cross-fades for 0.2 s). A request is cancelled when the layer is recycled or the name changes, and late deliveries for an old request are dropped. When images outside the viewport change size, for example the tiles of a zooming grid, they keep their pictures and images created more than 200 points away meanwhile stay empty: a kept picture asks for its new size when it enters the viewport, an empty one when it comes within 200 points, and all of them when no image out there has resized for 0.25 s. A theme switch keeps each image until its replacement arrives. `thumbnailImage(_:size:scale:)` can return a small image at once (a blurred mini thumbnail) that stands in while a dropped image loads again after its hidden view returns (see [performance.md](performance.md#memory)).
-- **Changing registry images.** `LoomImageNames.watch(name)` / `unwatch(name)` mark names whose registry image can change. `invalidate(names)` (any thread) reconfigures only the live layers that show those names, in one transaction, with no render pass or layout; `forget(names)` only drops cache entries. A watched image keeps its row out of list flattening.
+- **Changing registry images.** `LoomImageNames.watch(name)` / `unwatch(name)` mark names whose registry image can change. `invalidate(names)` (any thread) reconfigures only the live layers that show those names, in one transaction, with no render pass or layout; `forget(names)` and the last `unwatch` only drop cache entries. A watched name that has no picture yet is drawn empty, and a watched image keeps its row out of list flattening. On Linux and Windows `invalidate` asks for one frame in the windows that show those names, and that frame paints only their rows again; a forgotten picture goes once no window shows it; one that is still watched is asked for again with the next frame.
 - **Image pipeline.** `LoomImagePipeline` is an image source with per-prefix loaders: `pipeline.register("photo:") { name, size, scale, deliver in …; return cancel }`. A loader delivers decoded images in stages (`deliver(thumbnail, false)`, then `deliver(full, true)`) from any thread, and `LoomImagePipeline.background { }` runs work on the pipeline's worker threads. The element's `contentMode`, `cornerRadius` and `blur` reach the loader as `LoomImageOptions` and are drawn into the bitmap off the main thread; a baking loader (`register(_:baking:)`) draws them itself. One load per name, size, scale and options is shared by every element; loads start on the next run-loop turn and are cancelled when their last element goes away. Deliveries reach the main thread in batches, one transaction per batch. The pipeline, `TransformImageArguments` and `ImageDataTransformation` are portable: CoreGraphics bakes the options on a Mac, the Swift renderer of `LoomPictureDrawing` does it elsewhere.
 - In a flattened list row, source images are separate layers on top of the row's bitmap.
 - **Zooming into a viewer.** `LoomView.interactionView(id:)` returns a proxy view over an element (with `copy()` as its snapshot; its corner radius is the clipped layer's; an element with `.morphRadius()` gives it its `.cornerRadius` or `.glass` radius instead, and `.morphRadius(r)` gives it r, at most half the shorter side) and `setInteractionHidden(_:id:)` hides the element while a viewer is open.

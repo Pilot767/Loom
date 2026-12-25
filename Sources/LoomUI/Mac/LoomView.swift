@@ -334,6 +334,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var usesNativeParagraphTextInteraction: Bool { nativeParagraphText != nil }
     public var pointerCursor: ((CGPoint) -> NSCursor?)?
     private var stripWheel = LoomStripWheel<NSEvent>()
+    var stripStretch = LoomStripStretch()
+    weak var stretchedStrip: Element?
+    var stopStripFrames: (() -> Void)?
     var bufferedStripEvents: [NSEvent] { stripWheel.buffered }
     var releasedStripEvents: [NSEvent] = []
     private var segmentsWheel = LoomSegmentsWheel<NSEvent>()
@@ -1189,9 +1192,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         focus(nil)
         if let document, document != runtime.document { pendingReveal = nil }
-        textMenu = context.textMenu
-        copyText = context.copyText
-        copyAttributedText = context.copyAttributedText
+        adoptTextActions(context)
         installNativeKinds(context)
         renderer.glassFactory = context.makeGlass
         renderer.glassGroupFactory = context.makeGlassGroup
@@ -1262,9 +1263,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         makeNative = context.makeNativeControl
         previewNative = context.makeNativeControl != nil ? context.previewNativeControl : nil
         textSystem.measureNativeControl = context.makeNativeControl != nil ? context.measureNativeControl : nil
-        textMenu = context.textMenu
-        copyText = context.copyText
-        copyAttributedText = context.copyAttributedText
+        adoptTextActions(context)
         let environment = ContextEnvironment(context)
         environment.textSystem = textSystem
         runtime.environment = environment
@@ -1359,9 +1358,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         renderer.raisedHost = { [weak self] in self?.raisedLayerHost().content }
         renderer.loweredHost = { [weak self] in self?.raisedLayerHost(below: true).content }
         renderer.scrollRaisedHost = { [weak self] in self?.scrollRaisedLayerHost($0) }
-        textMenu = native?.textMenu
-        copyText = native?.copyText
-        copyAttributedText = native?.copyAttributedText
+        adoptTextActions(native)
         if let native = native, native.makeNativeControl != nil {
             renderer.nativeKinds = native.nativeControls.union([.searchField, .tokenField])
             makeNative = native.makeNativeControl
@@ -1434,9 +1431,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             TextRasterizer.shared.removeOrphans()
             if relieves { LoomCaches.relieveAllocatorSoon(after: 1) }
         }
-        if let placed = pendingReveal?.takePlacementCompletion() {
-            if Thread.isMainThread { placed() } else { DispatchQueue.main.async(execute: placed) }
-        }
+        pendingReveal?.finishPlacement()
         guard textSystem.requiresMainThreadHostText else { return }
         let runtime = runtime
         let renderer = renderer
@@ -1699,10 +1694,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             e.renderObject == nil && (e.kind.isTransparent || e.kind == .zstack || e.kind == .vstack || e.kind == .hstack)
         }
         return undrawn ? moved : nil
-    }
-
-    private func invalidateThemedText(_ root: Element, identity: Int) {
-        LoomPipeline.invalidateThemedText(root, identity: identity)
     }
 
     private func settleMotionMarks(_ changed: [Element]) {
@@ -1969,19 +1960,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         heldPins = nil
         let motion = rowMotion.map { captureRowMotion(duration: $0) } ?? []
         let counts = pins.isEmpty ? [] : runtime.lazyForEaches.map { ($0, $0.rowCount) }
-        let revealLists: [(Element, UInt32)]?
-        if pendingReveal?.isMinimal == true {
-            revealLists = runtime.lazyForEaches.map { ($0, $0.styleStamp) }
-        } else {
-            revealLists = nil
-        }
-        let listGeneration = runtime.lazyListGeneration
+        let revealLists = pendingReveal?.isMinimal == true ? LoomListStamps(runtime) : nil
         let settled = !runtime.root.touched && heldUpdate == nil
         var result = flushRuntime()
         if let e = colorPickerTracking, e.style.disabled || (runtime.hasBusy && e.isInBusySubtree) {
             (e.renderObject as? ColorPickerLayer)?.cancelTracking()
         }
-        if let revealLists, reorderAnimation != nil || runtime.lazyListGeneration != listGeneration || revealLists.contains(where: { $0.0.styleStamp != $0.1 }) {
+        if let revealLists, reorderAnimation != nil || revealLists.differ(in: runtime) {
             recheckPendingMinimalReveal()
         }
         if let held = heldUpdate {
@@ -3606,17 +3591,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let e = g.element { pressedGlass[ObjectIdentifier(e)] = nil }
     }
 
-    private func windowPointerHit(_ target: Element, in press: WindowPointerPress, at location: CGPoint? = nil) -> (cursor: CGPoint, local: CGPoint)? {
-        guard let pressWindow = press.window, window === pressWindow, !isHiddenOrHasHiddenAncestor,
-              !target.style.disabled, let contentView = pressWindow.contentView else { return nil }
-        let cursor = location ?? pressWindow.mouseLocationOutsideOfEventStream
-        let point = convert(cursor, from: nil)
-        guard visibleRect.contains(point) else { return nil }
-        let contentPoint = contentView.superview?.convert(cursor, from: nil) ?? cursor
-        guard contentView.hitTest(contentPoint) === self, let local = pressedHit(target, at: point) else { return nil }
-        return (cursor, local)
-    }
-
     private func scheduleLongPress(_ e: Element, at p: CGPoint, windowPoint: CGPoint) {
         longPress?.cancel()
         firedLongPress = false
@@ -3628,7 +3602,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard let self, let e, self.pressed === e, let action = e.style.onLongPress, !e.style.disabled, !self.isBusy(e),
                   let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
             if windowPress.checksWindowHit {
-                guard let hit = self.windowPointerHit(e, in: windowPress) else { return }
+                guard let hit = self.windowPointerHit(e, in: windowPress.window) else { return }
                 let radius = LoomPressTravel.longPressTolerance * self.renderer.interfaceScale
                 let tolerance = CGRect(x: hit.cursor.x - radius, y: hit.cursor.y - radius, width: 2 * radius, height: 2 * radius)
                 guard NSPointInRect(windowPoint, tolerance) else { return }
@@ -3952,7 +3926,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         pressed = e
-        windowPointerPress = WindowPointerPress(window: window, start: event.locationInWindow, checksWindowHit: e.style.windowPointerPress || usesWindowPointerForPressTarget?(e) == true)
+        windowPointerPress = WindowPointerPress(window: window, start: event.locationInWindow, checksWindowHit: checksWindowPointer(e))
         setPressed(e, true)
         beginRipple(e, at: p)
         beginGlassPress(e, p)
@@ -4237,7 +4211,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let point: CGPoint?
         if let windowPress, windowPress.checksWindowHit {
             guard !event.modifierFlags.contains(.control) else { return }
-            point = windowPointerHit(e, in: windowPress, at: event.locationInWindow)?.local
+            point = windowPointerHit(e, in: windowPress.window, at: event.locationInWindow)?.local
         } else {
             let release = convert(event.locationInWindow, from: nil)
             point = pressedHit(e, at: release)
@@ -4548,11 +4522,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func scrollWheelPastSegments(_ event: NSEvent, at p: CGPoint) {
         if let strip = stripWheel.target(of: event, releasing: &releasedStripEvents, strip: { horizontalScroll(at: p) }) {
             guard shouldScroll?(event) ?? true else { return }
+            if stretchStrip(strip, with: event) { return }
             let previous = strip.scrollOffset.x
             scroll(strip, byX: LoomLayerScrolling.wheelDistance(event, strip: strip))
             if strip.scrollOffset.x != previous { refreshHover(scrolled: strip) }
             return
         }
+        releaseStretchedStrip()
         if !releasedStripEvents.isEmpty {
             let events = releasedStripEvents
             releasedStripEvents.removeAll()
@@ -4604,6 +4580,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let widths: [CGFloat]
         let spansInk: ColorRef?
         let conditions: [(condition: PropValue, expected: Bool)]
+        var drawsAhead: Bool { widths.count == 1 && (spansInk != nil || !key.markdown.isEmpty) }
+
+        func text(_ slots: [Value], _ locals: [Value], _ env: LoomEnvironment?, _ program: [Expr]) -> TextKey? {
+            let value = VM.eval(expr, slots: slots, locals: locals, env: env, program: program)
+            guard let spansInk else {
+                var key = key
+                key.text = value.text
+                return key
+            }
+            guard !value.isNull, LoomHostText.id(value) == nil, LoomSpans.parse(value).images.isEmpty else { return nil }
+            return TextSystem.key(spans: value, from: key, ink: spansInk)
+        }
     }
     private struct WarmRangeKey: Hashable {
         let list: ObjectIdentifier
@@ -4616,6 +4604,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         var ranges: [ObjectIdentifier: WarmRangeKey] = [:]
         var inputs: [ObjectIdentifier: (row: ObjectIdentifier, version: Int)] = [:]
         var templates: [ObjectIdentifier: [WarmTemplate]] = [:]
+        var drawn: [ObjectIdentifier: (glide: TimeInterval, rows: Range<Int>)] = [:]
 
         func viewportsAhead(_ id: ObjectIdentifier) -> Int {
             templates[id]?.contains { $0.spansInk != nil } == true ? 3 : 4
@@ -4752,21 +4741,61 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                             }
                             guard matches else { continue }
                         }
-                        let value = VM.eval(t.expr, slots: slots, locals: locals, env: env, program: program)
-                        guard let ink = t.spansInk else {
-                            var key = t.key
-                            key.text = value.text
+                        guard let key = t.text(slots, locals, env, program) else { continue }
+                        if t.spansInk == nil {
                             keys.append((key, t.widths))
-                            continue
+                        } else {
+                            for width in t.widths { wrapped.append((key, width)) }
                         }
-                        guard !value.isNull, LoomHostText.id(value) == nil, LoomSpans.parse(value).images.isEmpty else { continue }
-                        let key = TextSystem.key(spans: value, from: t.key, ink: ink)
-                        for width in t.widths { wrapped.append((key, width)) }
                     }
                 }
             }
             text.warm(keys, generation: generation)
             text.warmWrapped(wrapped, generation: generation)
+        }
+    }
+
+    private func drawTextsAhead(_ fe: Element, from near: CGFloat, to next: CGFloat, viewport: CGFloat, glide: TimeInterval) {
+        let id = ObjectIdentifier(fe), offsets = fe.rowOffsets
+        let far = min(max(next, near - viewport), near + viewport), edge = far > near ? viewport : 0
+        guard far != near, offsets.count == fe.rowCount, let templates = warm.templates[id]?.filter(\.drawsAhead) else { return }
+        let rows = LoomRowSearch.last(before: min(near, far) + edge, in: fe, offsets: offsets)..<LoomRowSearch.first(atOrAfter: max(near, far) + edge, in: offsets)
+        let drawn = warm.drawn[id].flatMap { $0.glide == glide ? $0.rows : nil } ?? 0..<0
+        let ranges = LoomDrawnRows.subtract(rows, drawn)
+        guard !ranges.isEmpty else { return }
+        warm.drawn[id] = (glide, rows)
+        var places: [Int32: TextRasterizer.Place] = [:]
+        for row in fe.children where places.count < templates.count {
+            row.forEachDescendant { e in
+                guard templates.contains(where: { $0.node == e.node }), let place = TextRasterizer.Place(e) else { return }
+                places[e.node] = place
+            }
+        }
+        guard !places.isEmpty else { return }
+        var texts: [(place: TextRasterizer.Place, box: TextBox)] = []
+        for row in ranges.joined() {
+            fe.lazyRows?[row]?.forEachDescendant { if let place = places[$0.node], let box = $0.textLayout as? TextBox { texts.append((place, box)) } }
+        }
+        TextRasterizer.shared.drawAhead(texts)
+        let sources = ranges.compactMap { runtime.rowTextSources(fe, range: $0) }.filter { !$0.rows.isEmpty }
+        guard !sources.isEmpty else { return }
+        let env = runtime.environment, program = runtime.document.exprs, text = textSystem, generation = text.currentGeneration, palette = text.theme.identity
+        warmQueue.async { [weak self] in
+            var keys: [(place: TextRasterizer.Place, key: TextKey, width: CGFloat)] = []
+            for (slots, rows) in sources {
+                for locals in rows {
+                    for t in templates {
+                        guard let place = places[t.node], let key = t.text(slots, locals, env, program) else { continue }
+                        keys.append((place, key.hashingContentOnce(), t.widths[0]))
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                guard self?.layerScrollMotion.glide.plan?.anchorTime == glide, text.theme.identity == palette else { return }
+                TextRasterizer.shared.drawAhead(keys.compactMap { place, key, width in
+                    text.cached(key, width: width, generation: generation).map { (place, $0) }
+                })
+            }
         }
     }
 
@@ -5547,6 +5576,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             w.ranges = w.ranges.filter { live.contains($0.key) }
             w.inputs = w.inputs.filter { live.contains($0.key) }
             w.templates = w.templates.filter { live.contains($0.key) }
+            w.drawn = w.drawn.filter { live.contains($0.key) }
             swap(&w, &warm)
         }
         for fe in lists {
@@ -5693,6 +5723,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func scroll(_ e: Element, byX dx: CGFloat) {
+        if e === stretchedStrip { endStripStretch() }
         if e.moveStrip(by: dx) { applyScroll(e) }
     }
 
@@ -5928,6 +5959,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             needed.cover(from: reach.lowerBound, to: reach.upperBound, origin: origin)
         }
         let offsets = fe.rowOffsets
+        let near = e.scrollOffset.y - origin + layer.glideReach
+        let drawsAhead = TextLayer.drawsPictures && committed && prewarmsListText && !isLiveResizing && !layoutEngine.visibleReflowOnly && warm.templates[ObjectIdentifier(fe)]?.contains(where: \.drawsAhead) == true
+        if drawsAhead, let row = LoomRowSearch.nearest(atOrAfter: near - min(max(layer.glideReach, -e.frame.height), e.frame.height), in: offsets) {
+            warmTexts(fe, around: row, viewportRows: max(4, Int(e.frame.height / max(1, fe.rowHeightEstimate))))
+        }
+        defer {
+            if drawsAhead, let next = layerScrollMotion.nextGlideStep {
+                drawTextsAhead(fe, from: near, to: next.reached - origin, viewport: e.frame.height, glide: next.glide)
+            }
+        }
         guard let missing = needed.missing(in: fe, offsets: offsets, limit: LoomView.glideRowsPerFrame) else { return false }
         if !missing.isEmpty {
             let anchors = lazyAnchors()
@@ -6075,14 +6116,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if acceptsFocus, !pointerDeclinesFocus(at: point), preservesPointerFocus?(point) != true {
             window?.makeFirstResponder(self)
         }
-    }
-
-    private func pressedHit(_ element: Element, at point: CGPoint) -> CGPoint? {
-        if requiresTopmostPressTarget?(element) == true {
-            guard let (target, local) = hit(runtime.root, point, isInteractive), target === element else { return nil }
-            return local
-        }
-        return hit(runtime.root, point, { $0 === element })?.1
     }
 
     public var firstMouse: ((NSEvent?) -> Bool)?
@@ -6425,30 +6458,6 @@ extension LoomView: LoomControlTimelineHost {
     }
 }
 
-public struct LoomTextMenu {
-    public let event: NSEvent
-    public let text: String
-    public let link: String?
-    public let attributedText: NSAttributedString?
-    public let linkValue: Any?
-    public let linkText: String?
-    public let selectionRange: NSRange?
-    public let selectionOnly: Bool
-    public let spans: LoomRichText?
-
-    public init(event: NSEvent, text: String, link: String?, attributedText: NSAttributedString? = nil, linkValue: Any? = nil, linkText: String? = nil, selectionRange: NSRange? = nil, selectionOnly: Bool = false, spans: LoomRichText? = nil) {
-        self.event = event
-        self.text = text
-        self.link = link
-        self.attributedText = attributedText
-        self.linkValue = linkValue ?? link
-        self.linkText = linkText ?? link
-        self.selectionRange = selectionRange
-        self.selectionOnly = selectionOnly
-        self.spans = spans
-    }
-}
-
 extension LoomView {
     @discardableResult
     func openContextMenu(_ event: NSEvent, at p: CGPoint) -> Bool {
@@ -6465,15 +6474,5 @@ extension LoomView {
         if openTextMenu(e, event: event, at: p) { return true }
         guard let target = menuTarget(e) else { return false }
         return openMenu(target, event: event)
-    }
-
-    func openTextMenu(_ e: Element, event: NSEvent, at p: CGPoint) -> Bool {
-        guard let present = textMenu, let content = textMenuContent(e, at: p) else { return false }
-        let selection = content.selection
-        menuEvent = event
-        defer { menuEvent = nil }
-        present(self, LoomTextMenu(event: event, text: selection.text, link: content.link, attributedText: content.attributed, linkValue: content.linkValue, linkText: selection.linkText,
-                                   selectionRange: selection.range, selectionOnly: content.selectionOnly, spans: content.spans))
-        return true
     }
 }

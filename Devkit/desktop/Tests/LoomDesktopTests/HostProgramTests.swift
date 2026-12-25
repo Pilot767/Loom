@@ -35,24 +35,45 @@ final class HostProgramTests: XCTestCase {
         XCTAssertEqual(arrived, 3)
     }
 
-    #if os(Linux)
+    func testWorkThatGoesBackAndForthEndsWithinOneWait() {
+        let pause = Desktop.pause
+        defer { Desktop.pause = pause }
+        Desktop.followMainQueue()
+        var turns = 0
+        func turn() {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.03) {
+                DispatchQueue.main.async {
+                    turns += 1
+                    if turns < 5 { turn() }
+                }
+            }
+        }
+        turn()
+        Desktop.pause?(1)
+        XCTAssertEqual(turns, 5)
+    }
+
     func testARunLoopTimerRingsTheHostWithoutOtherWork() {
         let ring = RunLoopAlarm.ring, capturing = GlassHost.capturing, rung = DispatchSemaphore(value: 0)
         RunLoopAlarm.ring = { rung.signal() }
         GlassHost.capturing = false
         defer { (RunLoopAlarm.ring, GlassHost.capturing) = (ring, capturing) }
         var fired = 0
-        _ = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { _ in fired += 1 }
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { _ in fired += 1 }
         RunLoopAlarm.follow()
-        XCTAssertFalse(RunLoopAlarm.isDue)
         XCTAssertEqual(rung.wait(timeout: .now() + 10), .success)
-        Thread.sleep(forTimeInterval: 0.01)
-        XCTAssertTrue(RunLoopAlarm.isDue)
         XCTAssertEqual(fired, 0)
-        RunLoopAlarm.attend { for _ in 0..<16 where RunLoopAlarm.isDue { _ = RunLoop.main.run(mode: .default, before: .distantPast) } }
+        RunLoopAlarm.attend {}
+        for _ in 0..<16 where timer.isValid {
+            XCTAssertEqual(rung.wait(timeout: .now() + 10), .success)
+            Thread.sleep(forTimeInterval: 0.01)
+            RunLoopAlarm.attend { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+        }
         XCTAssertEqual(fired, 1)
+        XCTAssertFalse(timer.isValid)
     }
 
+    #if os(Linux)
     func testAWatchedMainQueueStillWakesTheRunLoop() {
         XCTAssertTrue(loom_host_watch_main_queue())
         let arrived = expectation(description: "main queue")
